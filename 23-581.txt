@@ -1,0 +1,1695 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'dart:async';
+import 'package:url_launcher/url_launcher.dart';
+
+// Custom golden MaterialColor
+const MaterialColor golden = MaterialColor(
+  0xFFFFD700, // primary value
+  <int, Color>{
+    50: Color(0xFFFFFBE0),
+    100: Color(0xFFFFEFB3),
+    200: Color(0xFFFFE380),
+    300: Color(0xFFFFD74D),
+    400: Color(0xFFFFCD26),
+    500: Color(0xFFFFD700), // Original Golden
+    600: Color(0xFFE6C200),
+    700: Color(0xFFCCAC00),
+    800: Color(0xFFB39600),
+    900: Color(0xFF998100),
+  },
+);
+
+void main() => runApp(const MyResponsiveApp());
+
+/// Defines the different layout sizes based on screen width.
+enum LayoutSize { mobile, tablet, desktop }
+
+/// Data Model for a product category.
+class Category {
+  final String id;
+  final String name;
+
+  const Category({required this.id, required this.name});
+}
+
+/// Data Model for Products displayed in the [_ProductGridSection].
+class Product {
+  final String id;
+  final String name;
+  final double price;
+  final String imageUrl;
+  final String description;
+  final String categoryId; // New field
+
+  const Product({
+    required this.id,
+    required this.name,
+    required this.price,
+    required this.imageUrl,
+    required this.description,
+    required this.categoryId,
+  });
+}
+
+/// Data Model for an item in the shopping cart.
+class CartItem {
+  final Product product;
+  int quantity;
+
+  CartItem({required this.product, this.quantity = 1});
+}
+
+/// State management for the shopping cart using ChangeNotifier.
+class CartModel extends ChangeNotifier {
+  final List<CartItem> _items = <CartItem>[];
+
+  List<CartItem> get items => List<CartItem>.unmodifiable(_items);
+
+  double get totalPrice => _items.fold<double>(
+      0.0, (double sum, CartItem item) => sum + (item.product.price * item.quantity));
+
+  int get totalItems => _items.fold<int>(0, (int sum, CartItem item) => sum + item.quantity);
+
+  void addItem(Product product) {
+    final int existingIndex =
+        _items.indexWhere((CartItem item) => item.product.id == product.id);
+    if (existingIndex != -1) {
+      _items[existingIndex].quantity++;
+    } else {
+      _items.add(CartItem(product: product));
+    }
+    notifyListeners();
+  }
+
+  void incrementItemQuantity(String productId) {
+    final int existingIndex =
+        _items.indexWhere((CartItem item) => item.product.id == productId);
+    if (existingIndex != -1) {
+      _items[existingIndex].quantity++;
+      notifyListeners();
+    }
+  }
+
+  void decrementItemQuantity(String productId) {
+    final int existingIndex =
+        _items.indexWhere((CartItem item) => item.product.id == productId);
+    if (existingIndex != -1) {
+      if (_items[existingIndex].quantity > 1) {
+        _items[existingIndex].quantity--;
+      } else {
+        _items.removeAt(existingIndex);
+      }
+      notifyListeners();
+    }
+  }
+
+  void removeItemCompletely(String productId) {
+    _items.removeWhere((CartItem item) => item.product.id == productId);
+    notifyListeners();
+  }
+
+  void clearCart() {
+    _items.clear();
+    notifyListeners();
+  }
+}
+
+/// Data Model for a single application notification.
+class AppNotification {
+  final String id;
+  final String title;
+  final String message;
+  final DateTime timestamp;
+  bool isRead;
+
+  AppNotification({
+    required this.id,
+    required this.title,
+    required this.message,
+    required this.timestamp,
+    this.isRead = false,
+  });
+}
+
+/// State management for notifications using ChangeNotifier.
+class NotificationModel extends ChangeNotifier {
+  final List<AppNotification> _notifications = <AppNotification>[
+    AppNotification(
+        id: 'n1',
+        title: 'Welcome to Deal Digger!',
+        message: 'Discover our latest collection of electronics and gadgets.',
+        timestamp: DateTime.now().subtract(const Duration(days: 1))),
+    AppNotification(
+        id: 'n2',
+        title: 'New Product Alert: Smart Watch X Pro',
+        message: 'The Smart Watch X Pro is now available!',
+        timestamp: DateTime.now().subtract(const Duration(hours: 5))),
+    AppNotification(
+        id: 'n3',
+        title: 'Flash Sale: 20% off all Headphones!',
+        message: 'Don\'t miss out on our limited-time offer.',
+        timestamp: DateTime.now().subtract(const Duration(minutes: 30)),
+        isRead: true),
+  ];
+
+  List<AppNotification> get notifications =>
+      List<AppNotification>.unmodifiable(_notifications);
+
+  int get unreadCount =>
+      _notifications.where((AppNotification n) => !n.isRead).length;
+
+  void addNotification(AppNotification notification) {
+    _notifications.insert(0, notification); // Add to top
+    notifyListeners();
+  }
+
+  void markAsRead(String notificationId) {
+    final int index =
+        _notifications.indexWhere((AppNotification n) => n.id == notificationId);
+    if (index != -1 && !_notifications[index].isRead) {
+      _notifications[index].isRead = true;
+      notifyListeners();
+    }
+  }
+
+  void markAllAsRead() {
+    bool changed = false;
+    for (final AppNotification notification in _notifications) {
+      if (!notification.isRead) {
+        notification.isRead = true;
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void removeNotification(String notificationId) {
+    _notifications.removeWhere((AppNotification n) => n.id == notificationId);
+    notifyListeners();
+  }
+
+  void clearAllNotifications() {
+    _notifications.clear();
+    notifyListeners();
+  }
+}
+
+/// State management for product filtering by category.
+class ProductFilterModel extends ChangeNotifier {
+  String _selectedCategoryId = 'all'; // Default to 'all' to show all products
+
+  String get selectedCategoryId => _selectedCategoryId;
+
+  void selectCategory(String categoryId) {
+    if (_selectedCategoryId != categoryId) {
+      _selectedCategoryId = categoryId;
+      notifyListeners();
+    }
+  }
+
+  List<Product> getFilteredProducts(List<Product> allProducts) {
+    if (_selectedCategoryId == 'all') {
+      return allProducts;
+    }
+    return allProducts
+        .where((Product p) => p.categoryId == _selectedCategoryId)
+        .toList();
+  }
+}
+
+/// Data Model for a payment method.
+class PaymentMethod {
+  final String id;
+  final String name;
+  final IconData icon;
+
+  const PaymentMethod({required this.id, required this.name, required this.icon});
+}
+
+/// State management for payment options using ChangeNotifier.
+class PaymentModel extends ChangeNotifier {
+  PaymentMethod? _selectedPaymentMethod;
+
+  PaymentMethod? get selectedPaymentMethod => _selectedPaymentMethod;
+
+  PaymentModel() : _selectedPaymentMethod = _mockPaymentMethods.first;
+
+  void selectPaymentMethod(PaymentMethod method) {
+    if (_selectedPaymentMethod?.id != method.id) {
+      _selectedPaymentMethod = method;
+      notifyListeners();
+    }
+  }
+}
+
+/// Mock data for product categories.
+const List<Category> _mockCategories = <Category>[
+  Category(id: 'all', name: 'All Products'),
+   Category(id: 'dresses', name: 'Dresses'),
+  Category(id: 'wearables', name: 'Wearables'),
+  Category(id: 'accessories', name: 'Accessories'),
+  Category(id: 'electronics', name: 'Electronics'),
+  Category(id: 'gaming', name: 'Gaming'),
+  Category(id: 'storage', name: 'Storage'),
+];
+
+/// Mock data for the product section.
+const List<Product> _mockProducts = <Product>[
+  Product(
+    id: '1',
+    name: 'Smart Watch X Pro',
+    price: 299.99,
+    imageUrl:
+        'https://m.media-amazon.com/images/I/61Iw0g8zYYL._UF1000,1000_QL80_.jpg',
+    description: 'Stay connected and track your fitness with this advanced smart watch. Features include heart rate monitoring, GPS, and notifications.',
+    categoryId: 'wearables',
+  ),
+  Product(
+    id: '2',
+    name: 'Wireless Earbuds Z',
+    price: 129.99,
+    imageUrl:
+        'https://m.media-amazon.com/images/I/51btPpNimFL.jpg',
+    description: 'Immersive sound and comfortable fit for your daily music. Enjoy crystal-clear audio and deep bass.',
+    categoryId: 'accessories',
+  ),
+  Product(
+    id: '3',
+    name: 'Portable Bluetooth Speaker',
+    price: 79.99,
+    imageUrl:
+        '',
+    description: 'Powerful sound on the go with long-lasting battery life. Perfect for parties or outdoor adventures.',
+    categoryId: 'electronics',
+  ),
+  Product(
+    id: '4',
+    name: '4K Ultra HD Monitor',
+    price: 499.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'Stunning visuals for work and entertainment. Experience incredible detail and vibrant colors.',
+    categoryId: 'electronics',
+  ),
+  Product(
+    id: '5',
+    name: 'Ergonomic Gaming Mouse',
+    price: 59.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'Precision and comfort for extended gaming sessions. Customizable buttons and adjustable DPI.',
+    categoryId: 'gaming',
+  ),
+  Product(
+    id: '6',
+    name: 'Noise-Cancelling Headphones',
+    price: 199.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'Block out distractions and enjoy pure audio quality. Ideal for travel or focused work.',
+    categoryId: 'accessories',
+  ),
+  Product(
+    id: '7',
+    name: 'Smart Home Hub',
+    price: 149.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'Control all your smart devices from one central hub. Compatible with various smart home ecosystems.',
+    categoryId: 'electronics',
+  ),
+  Product(
+    id: '8',
+    name: 'Wireless Charging Pad',
+    price: 34.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'Convenient and fast wireless charging for your smartphone and other compatible devices.',
+    categoryId: 'accessories',
+  ),
+  Product(
+    id: '9',
+    name: 'Portable SSD 1TB',
+    price: 119.99,
+    imageUrl:
+        'https://www.gstatic.com/flutter-onestack-prototype/genui/example_1.jpg',
+    description: 'High-speed external storage for all your files. Compact and durable design.',
+    categoryId: 'storage',
+  ),
+    Product(
+    id: '10',
+    name: 'Kurthi',
+    price: 299.99,
+    imageUrl:
+      'https://i.etsystatic.com/38411291/r/il/15e0c7/4721352855/il_570xN.4721352855_ekmw.jpg',
+    description: 'Stay connected and track your fitness with this advanced smart watch. Features include heart rate monitoring, GPS, and notifications.',
+    categoryId: 'dresses',
+  ),
+
+];
+
+/// Mock data for payment methods.
+const List<PaymentMethod> _mockPaymentMethods = <PaymentMethod>[
+  PaymentMethod(id: 'credit_card', name: 'Credit Card', icon: Icons.credit_card),
+  PaymentMethod(id: 'paypal', name: 'PayPal', icon: Icons.account_balance_wallet),
+  PaymentMethod(id: 'google_pay', name: 'Google Pay', icon: Icons.payments),
+  PaymentMethod(id: 'apple_pay', name: 'Apple Pay', icon: Icons.payments),
+  PaymentMethod(id: 'bank_transfer', name: 'Bank Transfer', icon: Icons.account_balance), // Added Banking System
+];
+
+/// Data Model for external links to other e-commerce websites.
+class ExternalLink {
+  final String name;
+  final String url;
+  final IconData icon;
+
+  const ExternalLink({required this.name, required this.url, required this.icon});
+}
+
+/// Mock data for external e-commerce links.
+const List<ExternalLink> _mockExternalLinks = <ExternalLink>[
+  ExternalLink(name: 'Tech Haven', url: 'https://www.google.com/search?q=tech+store', icon: Icons.store),
+  ExternalLink(name: 'Gadget Guru', url: 'https://www.google.com/search?q=gadgets+online', icon: Icons.devices_other),
+  ExternalLink(name: 'Digital World', url: 'https://www.google.com/search?q=digital+electronics', icon: Icons.computer),
+];
+
+class MyResponsiveApp extends StatelessWidget {
+  const MyResponsiveApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: <ChangeNotifierProvider<ChangeNotifier>>[
+        ChangeNotifierProvider<CartModel>(create: (BuildContext context) => CartModel()),
+        ChangeNotifierProvider<NotificationModel>(
+            create: (BuildContext context) => NotificationModel()),
+        ChangeNotifierProvider<ProductFilterModel>(
+            create: (BuildContext context) => ProductFilterModel()),
+        ChangeNotifierProvider<PaymentModel>(
+            create: (BuildContext context) => PaymentModel()),
+      ],
+      builder: (BuildContext context, Widget? child) => MaterialApp(
+        title: 'Deal Digger',
+        theme: ThemeData(
+          primarySwatch: golden,
+          scaffoldBackgroundColor: Colors.black, // Dark background for the entire app
+          visualDensity: VisualDensity.adaptivePlatformDensity,
+          textTheme: const TextTheme(
+            displayLarge: TextStyle(
+                fontSize: 57,
+                fontWeight: FontWeight.bold,
+                color: Colors.white),
+            displayMedium: TextStyle(
+                fontSize: 45,
+                fontWeight: FontWeight.bold,
+                color: Colors.white),
+            headlineLarge: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.bold,
+                color: Colors.white),
+            headlineMedium: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                color: Colors.white),
+            titleLarge: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: Colors.white),
+            titleMedium: TextStyle(fontSize: 18, color: Colors.white),
+            bodyLarge: TextStyle(fontSize: 16, color: Colors.white),
+            bodyMedium: TextStyle(fontSize: 14, color: Colors.white70),
+            bodySmall:
+                TextStyle(fontSize: 12, color: Colors.white), // Added for cart badge
+          ),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Colors.black,
+            foregroundColor: golden, // Golden icons and text in AppBar
+          ),
+          cardTheme: CardThemeData( // Fix: Changed CardTheme to CardThemeData
+            color: Colors.grey[850], // Dark grey for cards
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            elevation: 4,
+          ),
+          elevatedButtonTheme: ElevatedButtonThemeData(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: golden, // Golden button background
+              foregroundColor: Colors.black, // Dark text on golden buttons
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+          ),
+          textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(
+              foregroundColor: golden, // Golden text for text buttons
+            ),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: golden, // Golden text for outlined buttons
+              side: const BorderSide(color: golden), // Golden border
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: Colors.grey),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: golden),
+            ),
+            labelStyle: const TextStyle(color: Colors.white70),
+            hintStyle: const TextStyle(color: Colors.grey),
+          ),
+          chipTheme: ChipThemeData(
+            selectedColor: golden, // Golden for selected chips
+            backgroundColor: Colors.grey[800], // Dark for unselected chips
+            labelStyle: const TextStyle(color: Colors.white), // White label text
+            secondaryLabelStyle: const TextStyle(color: Colors.black), // Dark text for selected chips
+            brightness: Brightness.dark,
+          ),
+        ),
+        home: const ResponsiveHomePage(),
+      ),
+    );
+  }
+}
+
+class ResponsiveHomePage extends StatelessWidget {
+  const ResponsiveHomePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final double screenWidth = MediaQuery.of(context).size.width;
+    LayoutSize layoutSize;
+    if (screenWidth < 600) {
+      layoutSize = LayoutSize.mobile;
+    } else if (screenWidth < 1000) {
+      layoutSize = LayoutSize.tablet;
+    } else {
+      layoutSize = LayoutSize.desktop;
+    }
+
+    return Scaffold(
+      body: SingleChildScrollView(
+        child: Column(
+          children: <Widget>[
+            _AppHeader(layoutSize: layoutSize),
+            _HeroSection(layoutSize: layoutSize),
+            _ProductGridSection(
+                layoutSize: layoutSize, products: _mockProducts.take(6).toList()), // Show a subset on homepage
+            const _CallToActionSection(),
+            const _Footer(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A helper widget to provide consistent maximum width and padding for sections.
+class _ResponsiveSectionContainer extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color? backgroundColor;
+
+  const _ResponsiveSectionContainer({
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(horizontal: 24.0, vertical: 48.0),
+    this.backgroundColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: backgroundColor,
+      width: double.infinity,
+      padding: padding,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Displays the shopping cart icon with item count badge.
+class _CartIcon extends StatelessWidget {
+  final Color iconColor;
+  final void Function()? onPressed;
+
+  const _CartIcon({
+    this.iconColor = Colors.white, // Default for dark header
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<CartModel>(
+      builder: (BuildContext context, CartModel cart, Widget? child) {
+        final int itemCount = cart.totalItems;
+        return InkWell(
+          onTap: onPressed,
+          child: Stack(
+            children: <Widget>[
+              Icon(Icons.shopping_cart, color: iconColor, size: 28),
+              if (itemCount > 0)
+                Positioned(
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 20,
+                      minHeight: 20,
+                    ),
+                    child: Text(
+                      itemCount.toString(),
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Displays the notification icon with unread count badge.
+class _NotificationIcon extends StatelessWidget {
+  final Color iconColor;
+  final void Function()? onPressed;
+
+  const _NotificationIcon({
+    this.iconColor = Colors.white, // Default for dark header
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<NotificationModel>(
+      builder: (BuildContext context, NotificationModel notifications, Widget? child) {
+        final int unreadCount = notifications.unreadCount;
+        return InkWell(
+          onTap: onPressed,
+          child: Stack(
+            children: <Widget>[
+              Icon(Icons.notifications, color: iconColor, size: 28),
+              if (unreadCount > 0)
+                Positioned(
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 20,
+                      minHeight: 20,
+                    ),
+                    child: Text(
+                      unreadCount.toString(),
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The header section of the web page, including a logo and navigation.
+class _AppHeader extends StatelessWidget {
+  final LayoutSize layoutSize;
+  const _AppHeader({required this.layoutSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> navItems = <String>['Home', 'Products', 'About', 'Contact'];
+
+    void handleNavigation(String item) {
+      if (item == 'Products') {
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (BuildContext context) => const ProductsScreen()),
+        );
+      } else if (item == 'Home') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Navigating to $item')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Navigating to $item')),
+        );
+      }
+    }
+
+    void handleCartTap() {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (BuildContext context) => const CartScreen()),
+      );
+    }
+
+    void handleNotificationsTap() {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (BuildContext context) => const NotificationsScreen()),
+      );
+    }
+
+    final Widget cartWidget = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+      child: _CartIcon(
+        iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white,
+        onPressed: handleCartTap,
+      ),
+    );
+
+    final Widget notificationWidget = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+      child: _NotificationIcon(
+        iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white,
+        onPressed: handleNotificationsTap,
+      ),
+    );
+
+    return _ResponsiveSectionContainer(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
+      backgroundColor: Theme.of(context).appBarTheme.backgroundColor, // Use AppBar background color
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          Text(
+            'Deal Digger',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(color: Theme.of(context).primaryColor),
+          ),
+          if (layoutSize == LayoutSize.mobile)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                notificationWidget,
+                cartWidget,
+                PopupMenuButton<String>(
+                  onSelected: (String item) {
+                    if (item == 'Cart') {
+                      handleCartTap();
+                    } else if (item == 'Notifications') {
+                      handleNotificationsTap();
+                    } else {
+                      handleNavigation(item);
+                    }
+                  },
+                  itemBuilder: (BuildContext context) {
+                    return <PopupMenuItem<String>>[
+                      ...navItems.map<PopupMenuItem<String>>((String item) {
+                        return PopupMenuItem<String>(
+                          value: item,
+                          child: Text(item, style: Theme.of(context).textTheme.bodyLarge),
+                        );
+                      }).toList(),
+                      PopupMenuItem<String>(
+                        value: 'Cart',
+                        child: Text('Shopping Cart', style: Theme.of(context).textTheme.bodyLarge),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'Notifications',
+                        child: Text('Notifications', style: Theme.of(context).textTheme.bodyLarge),
+                      ),
+                    ];
+                  },
+                  icon: Icon(Icons.menu, color: Theme.of(context).appBarTheme.foregroundColor),
+                  color: Theme.of(context).cardTheme.color, // Dark background for popup
+                ),
+              ],
+            )
+          else
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ...navItems.map<Widget>((String item) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                    child: TextButton(
+                      onPressed: () => handleNavigation(item),
+                      child: Text(item,
+                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: Theme.of(context).appBarTheme.foregroundColor, // Golden text
+                          )),
+                    ),
+                  );
+                }).toList(),
+                notificationWidget,
+                cartWidget,
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The main hero section with a background image, a large title, and a call to action.
+class _HeroSection extends StatelessWidget {
+  final LayoutSize layoutSize;
+  const _HeroSection({required this.layoutSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle? headlineStyle = Theme.of(context).textTheme.displayLarge;
+    final TextStyle? bodyStyle = Theme.of(context).textTheme.bodyLarge;
+
+    const String title = 'Discover Your Next Favorite Product';
+    const String subtitle =
+        'Explore our hand-picked collection of electronics, gadgets, and accessories.';
+    const String ctaText = 'Shop Now';
+
+    final Widget content = Column(
+      crossAxisAlignment: layoutSize == LayoutSize.desktop
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        Text(
+          title,
+          textAlign: layoutSize == LayoutSize.desktop
+              ? TextAlign.start
+              : TextAlign.center,
+          style: headlineStyle?.copyWith(
+            fontSize: layoutSize == LayoutSize.mobile
+                ? 36
+                : (layoutSize == LayoutSize.tablet ? 48 : 57),
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 16.0),
+        Text(
+          subtitle,
+          textAlign: layoutSize == LayoutSize.desktop
+              ? TextAlign.start
+              : TextAlign.center,
+          style: bodyStyle?.copyWith(
+            fontSize: layoutSize == LayoutSize.mobile ? 16 : 18,
+            color: Colors.white70,
+          ),
+        ),
+        const SizedBox(height: 24.0),
+        ElevatedButton(
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (BuildContext context) => const ProductsScreen()),
+            );
+          },
+          // ElevatedButton style is defined in ThemeData.
+          child: Text(
+            ctaText,
+            style: bodyStyle?.copyWith(
+                color: Theme.of(context).elevatedButtonTheme.style?.foregroundColor?.resolve(WidgetState.values.toSet()) ?? Colors.black, // Ensure text is black on golden button
+                fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    );
+
+    return Container(
+      height: layoutSize == LayoutSize.mobile ? 400 : 600,
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        image: DecorationImage(
+          image: NetworkImage(
+              'https://thumbs.dreamstime.com/b/digital-shopping-cart-keyboard-e-commerce-icons-glowing-technology-background-digital-shopping-cart-keyboard-e-373822163.jpg'),
+          fit: BoxFit.cover,
+          colorFilter: ColorFilter.mode(Colors.black54, BlendMode.darken),
+        ),
+      ),
+      child: _ResponsiveSectionContainer(
+        padding: EdgeInsets.symmetric(
+            horizontal: 24.0,
+            vertical: layoutSize == LayoutSize.mobile ? 32.0 : 48.0),
+        child: layoutSize == LayoutSize.desktop
+            ? Align(alignment: Alignment.centerLeft, child: content)
+            : Center(child: content),
+      ),
+    );
+  }
+}
+
+/// Displays a grid of products with responsive column counts.
+class _ProductGridSection extends StatelessWidget {
+  final LayoutSize layoutSize;
+  final List<Product> products;
+  const _ProductGridSection({required this.layoutSize, required this.products});
+
+  @override
+  Widget build(BuildContext context) {
+    int crossAxisCount;
+    if (layoutSize == LayoutSize.mobile) {
+      crossAxisCount = 1;
+    } else if (layoutSize == LayoutSize.tablet) {
+      crossAxisCount = 2;
+    } else {
+      crossAxisCount = 3;
+    }
+
+    return _ResponsiveSectionContainer(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 64.0),
+      backgroundColor: Colors.black, // Dark background
+      child: Column(
+        children: <Widget>[
+          Text(
+            'Our Products',
+            style: Theme.of(context).textTheme.headlineMedium,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 48.0),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: products.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              crossAxisSpacing: 24.0,
+              mainAxisSpacing: 24.0,
+              childAspectRatio: layoutSize == LayoutSize.mobile
+                  ? 0.75
+                  : 0.7, // Adjusted aspect ratio for product cards
+            ),
+            itemBuilder: (BuildContext context, int index) {
+              final Product product = products[index];
+              return _ProductCard(product: product, layoutSize: layoutSize);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A card widget to display a single product.
+class _ProductCard extends StatelessWidget {
+  final Product product;
+  final LayoutSize layoutSize;
+  const _ProductCard({required this.product, required this.layoutSize});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      // Card color is set by CardTheme in ThemeData
+      elevation: 4,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            flex: 3,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+              child: Image.network(
+                product.imageUrl,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                errorBuilder: (BuildContext context, Object error, StackTrace? stackTrace) =>
+                    Container(color: Colors.grey[700], child: const Icon(Icons.broken_image, color: Colors.white, size: 50)),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  product.name,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontSize: layoutSize == LayoutSize.mobile ? 18 : 20,
+                        color: Colors.white,
+                      ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8.0),
+                Text(
+                  '\$${product.price.toStringAsFixed(2)}',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        fontSize: layoutSize == LayoutSize.mobile ? 20 : 24,
+                        color: Theme.of(context).primaryColor, // Golden color
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+                const SizedBox(height: 12.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Provider.of<CartModel>(context, listen: false)
+                          .addItem(product);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('${product.name} added to cart!')),
+                      );
+                    },
+                    // ElevatedButton style is defined in ThemeData
+                    child: Text(
+                      'Add to Cart',
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: Theme.of(context).elevatedButtonTheme.style?.foregroundColor?.resolve(WidgetState.values.toSet()) ?? Colors.black, // Ensure text is black on golden button
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A prominent call-to-action section to encourage user engagement.
+class _CallToActionSection extends StatelessWidget {
+  const _CallToActionSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return _ResponsiveSectionContainer(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 64.0),
+      backgroundColor: Theme.of(context).primaryColor, // Golden background
+      child: Column(
+        children: <Widget>[
+          Text(
+            'Ready to Find Your Next Favorite Product?',
+            style: Theme.of(context)
+                .textTheme
+                .headlineMedium
+                ?.copyWith(color: Colors.black), // Dark text on golden background
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 24.0),
+          Text(
+            'Browse our extensive collection and discover amazing deals tailored for you.',
+            style: Theme.of(context)
+                .textTheme
+                .titleLarge
+                ?.copyWith(color: Colors.black87), // Slightly lighter dark text
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 32.0),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (BuildContext context) => const ProductsScreen()),
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.black, // Dark button background
+              foregroundColor: Theme.of(context).primaryColor, // Golden text for button
+            ),
+            child: Text(
+              'Shop All Products',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: Theme.of(context).primaryColor, // Golden text
+                    fontWeight: FontWeight.bold,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The footer section of the web page with copyright and social links.
+class _Footer extends StatelessWidget {
+  const _Footer();
+
+  // Helper function to launch URL
+  Future<void> _launchURL(String url, BuildContext context) async {
+    final Uri uri = Uri.parse(url);
+    if (!await launchUrl(uri)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not launch $url')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _ResponsiveSectionContainer(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 48.0),
+      backgroundColor: Colors.black,
+      child: Column(
+        children: <Widget>[
+          Text(
+            '© ${DateTime.now().year} Deal Digger. All rights reserved.',
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: Colors.white70),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16.0),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              IconButton(
+                icon: const Icon(Icons.facebook, color: Colors.white70),
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Facebook link tapped!')),
+                  );
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.link,
+                    color: Colors.white70), // Placeholder for GitHub/LinkedIn
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('Other social media link tapped!')),
+                  );
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.language,
+                    color: Colors.white70), // Placeholder for website/blog
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Blog link tapped!')),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 32.0), // Added spacing for new section
+          Text(
+            'Explore More Stores',
+            style: Theme.of(context)
+                .textTheme
+                .titleMedium
+                ?.copyWith(color: Colors.white),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16.0),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 16.0,
+            runSpacing: 8.0,
+            children: _mockExternalLinks.map<Widget>((ExternalLink link) {
+              return TextButton.icon(
+                icon: Icon(link.icon, color: Colors.white70),
+                label: Text(
+                  link.name,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.white70),
+                ),
+                onPressed: () => _launchURL(link.url, context),
+                // TextButton style is defined in ThemeData
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The shopping cart screen.
+class CartScreen extends StatelessWidget {
+  const CartScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Your Shopping Cart'),
+        actions: <Widget>[
+          _NotificationIcon(
+            iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (BuildContext context) => const NotificationsScreen()),
+              );
+            },
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: Consumer<CartModel>(
+        builder: (BuildContext context, CartModel cart, Widget? child) {
+          if (cart.items.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(Icons.shopping_cart_outlined,
+                      size: 100, color: Colors.grey[700]),
+                  const SizedBox(height: 24),
+                  Text(
+                    'Your cart is empty!',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () {
+                      Navigator.pushReplacement(
+                        context,
+                        MaterialPageRoute<void>(builder: (BuildContext context) => const ProductsScreen()),
+                      ); // Go to products screen
+                    },
+                    // ElevatedButton style is defined in ThemeData
+                    child: Text(
+                      'Start Shopping',
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                            color: Theme.of(context).elevatedButtonTheme.style?.foregroundColor?.resolve(WidgetState.values.toSet()) ?? Colors.black,
+                            fontWeight: FontWeight.bold,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return Column(
+            children: <Widget>[
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(16.0),
+                  itemCount: cart.items.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    final CartItem item = cart.items[index];
+                    return _CartItemTile(cartItem: item);
+                  },
+                ),
+              ),
+              _CartSummary(cartModel: cart),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Widget to display a single item in the cart.
+class _CartItemTile extends StatelessWidget {
+  final CartItem cartItem;
+
+  const _CartItemTile({required this.cartItem});
+
+  @override
+  Widget build(BuildContext context) {
+    final CartModel cart = Provider.of<CartModel>(context, listen: false);
+
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 8.0),
+      elevation: 2,
+      // Card color is set by CardTheme in ThemeData
+      child: Padding(
+        padding: const EdgeInsets.all(12.0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.network(
+                cartItem.product.imageUrl,
+                width: 80,
+                height: 80,
+                fit: BoxFit.cover,
+                errorBuilder: (BuildContext context, Object error, StackTrace? stackTrace) =>
+                    Container(
+                      width: 80,
+                      height: 80,
+                      color: Colors.grey[700],
+                      child: const Icon(Icons.broken_image, color: Colors.white),
+                    ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    cartItem.product.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '\$${cartItem.product.price.toStringAsFixed(2)}',
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: Theme.of(context).primaryColor, // Golden color
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                        Row(
+                        children: <Widget>[
+                          IconButton(
+                            icon: const Icon(Icons.remove_circle_outline),
+                            onPressed: () =>
+                                cart.decrementItemQuantity(cartItem.product.id),
+                            color: Theme.of(context).primaryColor, // Golden color
+                          ),
+                          Text(
+                            cartItem.quantity.toString(),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.add_circle_outline),
+                            onPressed: () =>
+                                cart.incrementItemQuantity(cartItem.product.id),
+                            color: Theme.of(context).primaryColor, // Golden color
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Total: \$${(cartItem.product.price * cartItem.quantity).toStringAsFixed(2)}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, color: Colors.red),
+              onPressed: () => cart.removeItemCompletely(cartItem.product.id),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Summary section for the cart, displaying total and checkout button.
+class _CartSummary extends StatelessWidget {
+  final CartModel cartModel;
+  const _CartSummary({required this.cartModel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<PaymentModel>(
+      builder: (BuildContext context, PaymentModel paymentModel, Widget? child) {
+        final PaymentMethod? selectedMethod = paymentModel.selectedPaymentMethod;
+        final String checkoutButtonText = selectedMethod != null
+            ? 'Pay with ${selectedMethod.name}'
+            : 'Proceed to Checkout';
+
+        return _ResponsiveSectionContainer(
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20.0),
+          backgroundColor: Colors.black, // Dark background
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Text(
+                    'Total (${cartModel.totalItems} items):',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                  Text(
+                    '\$${cartModel.totalPrice.toStringAsFixed(2)}',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                          color: Theme.of(context).primaryColor, // Golden color
+                          fontWeight: FontWeight.bold,
+                        ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24.0),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey[700]!), // Darker border
+                  color: Colors.grey[850], // Dark dropdown background
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: selectedMethod?.id,
+                    hint: Text(
+                      'Select Payment Method',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(color: Colors.white70),
+                    ),
+                    dropdownColor: Colors.grey[850], // Dark dropdown menu background
+                    items: _mockPaymentMethods.map<DropdownMenuItem<String>>(
+                      (PaymentMethod method) {
+                        return DropdownMenuItem<String>(
+                          value: method.id,
+                          child: Row(
+                            children: <Widget>[
+                              Icon(method.icon, color: Theme.of(context).primaryColor), // Golden icon
+                              const SizedBox(width: 10),
+                              Text(method.name, style: Theme.of(context).textTheme.titleMedium),
+                            ],
+                          ),
+                        );
+                      },
+                    ).toList(),
+                    onChanged: (String? newMethodId) {
+                      if (newMethodId != null) {
+                        final PaymentMethod selected = _mockPaymentMethods.firstWhere(
+                            (PaymentMethod method) => method.id == newMethodId);
+                        paymentModel.selectPaymentMethod(selected);
+                      }
+                    },
+                    iconEnabledColor: Theme.of(context).primaryColor, // Golden dropdown arrow
+                    style: Theme.of(context).textTheme.titleMedium, // Text style for selected item
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24.0),
+              ElevatedButton(
+                onPressed: () {
+                  if (selectedMethod == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Please select a payment method.')),
+                    );
+                    return;
+                  }
+                  // Simulate checkout process
+                  cartModel.clearCart();
+                  String checkoutMessage;
+                  if (selectedMethod.id == 'bank_transfer') {
+                    checkoutMessage = 'Initiating bank transfer with ${selectedMethod.name}. Cart cleared.';
+                  } else {
+                    checkoutMessage = 'Checkout successful with ${selectedMethod.name}! Cart cleared.';
+                  }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(checkoutMessage)),
+                  );
+                  Navigator.pop(context); // Go back after checkout
+                },
+                // ElevatedButton style is defined in ThemeData
+                child: Text(
+                  checkoutButtonText,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        color: Theme.of(context).elevatedButtonTheme.style?.foregroundColor?.resolve(WidgetState.values.toSet()) ?? Colors.black,
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ),
+              const SizedBox(height: 12.0),
+              OutlinedButton(
+                onPressed: () {
+                  cartModel.clearCart();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Cart emptied.')),
+                  );
+                },
+                // OutlinedButton style is defined in ThemeData
+                child: Text(
+                  'Clear Cart',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        color: Theme.of(context).primaryColor, // Golden text
+                        fontWeight: FontWeight.bold,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Displays a horizontal bar of product categories as selectable chips.
+class _CategoriesBar extends StatelessWidget {
+  const _CategoriesBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<ProductFilterModel>(
+      builder: (BuildContext context, ProductFilterModel filterModel, Widget? child) {
+        return _ResponsiveSectionContainer(
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+          backgroundColor: Colors.grey[900], // Dark grey for category bar
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: _mockCategories.map<Widget>((Category category) {
+                final bool isSelected = filterModel.selectedCategoryId == category.id;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                  child: ChoiceChip(
+                    label: Text(category.name),
+                    selected: isSelected,
+                    onSelected: (bool selected) {
+                      if (selected) {
+                        filterModel.selectCategory(category.id);
+                      }
+                    },
+                    selectedColor: Theme.of(context).primaryColor, // Golden selected color
+                    labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: isSelected ? Colors.black : Colors.white, // Dark text on golden, white on dark grey
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        ),
+                    backgroundColor: Colors.grey[800], // Dark background for unselected
+                    elevation: isSelected ? 4 : 1,
+                    shadowColor: Theme.of(context).primaryColor.withOpacity(0.3),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The dedicated screen to display all products.
+class ProductsScreen extends StatelessWidget {
+  const ProductsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final double screenWidth = MediaQuery.of(context).size.width;
+    LayoutSize layoutSize;
+    if (screenWidth < 600) {
+      layoutSize = LayoutSize.mobile;
+    } else if (screenWidth < 1000) {
+      layoutSize = LayoutSize.tablet;
+    } else {
+      layoutSize = LayoutSize.desktop;
+    }
+
+    void handleCartTap() {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (BuildContext context) => const CartScreen()),
+      );
+    }
+
+    void handleNotificationsTap() {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (BuildContext context) => const NotificationsScreen()),
+      );
+    }
+
+    final Widget cartWidget = _CartIcon(
+      iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white, // AppBar foreground color
+      onPressed: handleCartTap,
+    );
+
+    final Widget notificationWidget = _NotificationIcon(
+      iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white, // AppBar foreground color
+      onPressed: handleNotificationsTap,
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('All Products'),
+        actions: <Widget>[
+          notificationWidget,
+          const SizedBox(width: 8),
+          cartWidget,
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: Column(
+        children: <Widget>[
+          const _CategoriesBar(), // Categories bar added
+          Expanded(
+            child: SingleChildScrollView(
+              child: Consumer<ProductFilterModel>(
+                builder: (BuildContext context, ProductFilterModel filterModel, Widget? child) {
+                  final List<Product> filteredProducts = filterModel.getFilteredProducts(_mockProducts);
+                  return _ProductGridSection(
+                    layoutSize: layoutSize,
+                    products: filteredProducts,
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The dedicated screen to display all notifications.
+class NotificationsScreen extends StatelessWidget {
+  const NotificationsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Notifications'),
+        actions: <Widget>[
+          Consumer<NotificationModel>(
+            builder: (BuildContext context, NotificationModel notifications, Widget? child) {
+              return TextButton(
+                onPressed: notifications.unreadCount > 0
+                    ? () => notifications.markAllAsRead()
+                    : null,
+                child: Text(
+                  'Mark all as read',
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        color: notifications.unreadCount > 0 ? Theme.of(context).primaryColor : Colors.white54, // Golden when active
+                      ),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.clear_all),
+            tooltip: 'Clear All Notifications',
+            onPressed: () {
+              Provider.of<NotificationModel>(context, listen: false).clearAllNotifications();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('All notifications cleared.')),
+              );
+            },
+            color: Theme.of(context).appBarTheme.foregroundColor,
+          ),
+          const SizedBox(width: 8),
+          _CartIcon(
+            iconColor: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (BuildContext context) => const CartScreen()),
+              );
+            },
+          ),
+          const SizedBox(width: 16),
+        ],
+      ),
+      body: Consumer<NotificationModel>(
+        builder: (BuildContext context, NotificationModel notifications, Widget? child) {
+          if (notifications.notifications.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(Icons.notifications_off, size: 100, color: Colors.grey[700]),
+                  const SizedBox(height: 24),
+                  Text(
+                    'No new notifications.',
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                ],
+              ),
+            );
+          }
+          return ListView.builder(
+            itemCount: notifications.notifications.length,
+            itemBuilder: (BuildContext context, int index) {
+              final AppNotification notification = notifications.notifications[index];
+              return _NotificationTile(notification: notification);
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Widget to display a single notification.
+class _NotificationTile extends StatelessWidget {
+  final AppNotification notification;
+
+  const _NotificationTile({required this.notification});
+
+  @override
+  Widget build(BuildContext context) {
+    final NotificationModel notifications = Provider.of<NotificationModel>(context, listen: false);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      elevation: notification.isRead ? 0 : 2,
+      color: notification.isRead ? Colors.grey[900] : Colors.black, // Dark grey for read, black for unread
+      child: ListTile(
+        leading: Icon(
+          notification.isRead ? Icons.mark_chat_read : Icons.mark_chat_unread,
+          color: notification.isRead ? Colors.grey[700] : Theme.of(context).primaryColor, // Golden for unread
+        ),
+        title: Text(
+          notification.title,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: notification.isRead ? FontWeight.normal : FontWeight.bold,
+                color: Colors.white,
+              ),
+        ),
+        subtitle: Text(
+          '${notification.message}\n${notification.timestamp.day}/${notification.timestamp.month}/${notification.timestamp.year} ${notification.timestamp.hour}:${notification.timestamp.minute.toString().padLeft(2, '0')}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: notification.isRead ? Colors.grey[600] : Colors.white70,
+              ),
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.delete_outline, color: Colors.red),
+          onPressed: () {
+            notifications.removeNotification(notification.id);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Notification "${notification.title}" removed.')),
+            );
+          },
+        ),
+        onTap: () => notifications.markAsRead(notification.id),
+      ),
+    );
+  }
+}
